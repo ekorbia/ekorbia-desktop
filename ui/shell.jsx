@@ -2368,8 +2368,11 @@ function StatusLine({ model, backendKind, onProblemClick, warming, indexingAttac
         if (cancelled) return;
         setUp(true);
         const names = ((data && data.models) || []).map((m) => (m && m.name) || "");
-        setPresent(!modelId || names.some(matches));
-        setAnyModel(names.some((n) => n && !/embed/i.test(n)));
+        const any = names.some((n) => n && !/embed/i.test(n));
+        // With no default chosen yet (a new install), nothing is "present"
+        // until a chat model is installed.
+        setPresent(any && (!modelId || names.some(matches)));
+        setAnyModel(any);
       } catch {
         if (!cancelled) setUp(false);
       }

@@ -149,6 +149,9 @@ async function ekPullModel(model, opts) {
       EK_ACTIVE_PULLS.delete(model);
       EK_PULL_PROMISES.delete(model);
       ekPullsNotify();
+      // The installed models may have changed: main.jsx re-checks that the
+      // app default is still one of them (and picks one if there was none).
+      window.dispatchEvent(new Event("ekorbia:models-changed"));
     }
   })();
   EK_PULL_PROMISES.set(model, run);
@@ -328,6 +331,7 @@ function ModelManagerPanel({ activeModel }) {
         await invoke("ollama_delete", { model });
       }
       window.ekToast?.({ kind: "success", title: `${model} deleted` });
+      window.dispatchEvent(new Event("ekorbia:models-changed"));
       refreshModels();
       refreshCatalogRef.current();
     } catch (e) {
@@ -404,15 +408,12 @@ function ModelManagerPanel({ activeModel }) {
   const catalogAll = engineCatalog || [];
   const chatCatalog = catalogAll.filter((c) => c.purpose !== "embed");
   const embedCatalog = catalogAll.filter((c) => c.purpose === "embed");
-  const recommendedModel = chatCatalog.find((c) => c.recommended);
-  const recFits =
-    recommendedModel && (ramGb === null || ramGb >= recommendedModel.minRamGb);
-  let heroId = recFits ? recommendedModel.id : null;
-  if (!heroId && chatCatalog.length) {
-    // The curated pick can't run here → lead with the largest that fits.
-    const rec = recommendEngineModel(catalogAll, ramGb ? ramGb * 1073741824 : 0);
-    if (rec && !rec.lowRam) heroId = rec.id;
-  }
+  // The same pick as first run (recommendEngineModel): the two once used
+  // different rules and offered a 32 GB Mac different models.
+  const heroRec = chatCatalog.length
+    ? recommendEngineModel(catalogAll, ramGb ? ramGb * 1073741824 : 0)
+    : null;
+  const heroId = heroRec && !heroRec.lowRam ? heroRec.id : null;
   const withFit = (c) => ({ ...c, lowRam: ramGb !== null && ramGb < c.minRamGb });
   const rankedChat = chatCatalog.map(withFit).sort((a, b) => {
     if (a.id === heroId) return -1;

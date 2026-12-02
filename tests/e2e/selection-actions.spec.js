@@ -47,6 +47,9 @@ test.beforeEach(async ({ page }) => {
       // Mirrors the built-in the app really ships: same NAME as a verb chip.
       { id: "summarize", name: "Summarize", body: "Summarise in 3-5 bullets.", favorite: null, tags: [] },
     ];
+    // A chat model is installed: with none, the panel says so and asks
+    // nothing (overlay.spec.js covers that).
+    window.__INVOKE_RESPONSES.llm_list_models = () => ({ models: [{ name: "gemma4-12b" }] });
     window.__INVOKE_RESPONSES.llm_chat_stream = (args) => {
       args.onChunk.__deliver({ type: "delta", text: "I don't know if that's correct." });
       args.onChunk.__deliver({ type: "done", doneReason: "stop" });

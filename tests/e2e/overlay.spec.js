@@ -76,6 +76,42 @@ test("a default that is not installed falls back to an installed chat model", as
   expect(await sentModels(page)).toEqual(["gemma4-12b"]);
 });
 
+test("with no default saved yet, it answers with an installed chat model", async ({ page }) => {
+  await mountPanel(page, () => {
+    localStorage.removeItem("ekorbia.main.model");
+    window.__MODELS = ["nomic-embed-text", "gemma4-e4b"];
+  });
+  await ask(page, "What is the notice period?");
+  expect(await sentModels(page)).toEqual(["gemma4-e4b"]);
+});
+
+// Dec 2026: with nothing installed it asked for "gemma4:e4b", a name no
+// engine install ever has, and showed the engine's missing-file error.
+test("with no chat model installed, it says so, keeps the question and asks nothing", async ({ page }) => {
+  await mountPanel(page, () => {
+    localStorage.removeItem("ekorbia.main.model");
+    window.__MODELS = ["nomic-embed-text"];
+  });
+  const input = page.locator("[data-quick-panel] input").first();
+  await input.fill("What is the notice period?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("No model is installed yet. Choose one in Settings → Models in the main window.")).toBeVisible();
+  await expect(input).toHaveValue("What is the notice period?");
+  // A notice, not an answer: nothing to send to the main window.
+  await expect(page.getByText("Send to main")).toHaveCount(0);
+  expect(await sentModels(page)).toEqual([]);
+
+  // A model arrives; the next time the panel comes forward it answers.
+  await page.evaluate(() => {
+    window.__MODELS = ["nomic-embed-text", "gemma4-12b"];
+    window.dispatchEvent(new Event("focus"));
+  });
+  await input.fill("What is the notice period?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Ninety days.")).toBeVisible();
+  expect(await sentModels(page)).toEqual(["gemma4-12b"]);
+});
+
 test("it wears the app's look: light when the app is light, dark when it is dark", async ({ page }) => {
   const ink = () =>
     page.locator("[data-quick-panel] input").first().evaluate((el) => getComputedStyle(el).color);

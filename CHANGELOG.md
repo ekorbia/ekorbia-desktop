@@ -87,6 +87,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earlier version no longer runs; the list says so and can remove it.
 - **First run is one welcome screen with the four shortcuts**, then the
   model choice. The six-slide tour is gone.
+- **First run suggests Gemma 4 12B on any Mac with 16 GB or more.** A
+  32 GB Mac used to be offered the 15 GB 26B. **Choose another** now lists
+  Fast, Balanced and Most capable on the same screen, so the one you pick
+  also brings the search model and becomes the default.
 
 ### Removed
 
@@ -107,6 +111,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A chat started in a workspace with pinned documents stays there.** It
   used to turn up under All chats after a relaunch.
 - Ending a private chat while its reply is arriving now stops the reply.
+- **A model downloaded after first run answers.** The app kept asking for
+  a model named `gemma4:latest` that was never installed, until a relaunch,
+  and the quick-question panel for `gemma4:e4b`. With no model installed at
+  all, a question in either place now says so.
+- **A missing search model is offered as a download.** Attaching a large
+  file or a folder without it told everyone to run `ollama pull`.
 
 ### Security
 

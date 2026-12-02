@@ -86,7 +86,11 @@ function HomeScreen({
     const text = ask.trim();
     if (!text || askDisabled) return;
     setAsk("");
-    onAsk && onAsk(text);
+    // App answers false when it cannot ask (no model installed yet): the
+    // question goes back in the box unless something new was typed.
+    Promise.resolve(onAsk && onAsk(text)).then((r) => {
+      if (r === false) setAsk((cur) => cur || text);
+    });
   };
 
   // ── Search results (replace the cards while a query is active) ──
@@ -342,7 +346,9 @@ function HomeScreen({
             )}
             <button
               type="button"
-              onClick={submitAsk}
+              // Deferred by a tick for the same reason as Enter above: the
+              // click would otherwise take its own button out of the page.
+              onClick={() => setTimeout(submitAsk, 0)}
               data-home-ask-send
               aria-label="Ask"
               title={askDisabled ? "A reply is still arriving" : "Ask"}

@@ -7,13 +7,15 @@
 'use strict';
 const { useState: qS, useEffect: qE, useRef: qR } = React;
 
-// Fallback model for the very first overlay open, before we've validated
-// against what's actually pulled (the mount effect below switches to the main
-// window's model — or the first installed model — if this one isn't available).
-// The overlay keeps its OWN sticky choice (`ekorbia.overlay.model`, a separate
-// key from the composer's `ekorbia.main.model`) so you can run a small, fast
-// model here independent of the main window.
-const QUICK_DEFAULT_MODEL = "gemma4:e4b";
+// No fallback name: the panel answers with the app default
+// (`ekorbia.main.model`), else the first installed chat model, and with no
+// chat model installed it says so instead of asking. It was "gemma4:e4b"
+// until Dec 2026, so on a new Mac the panel asked the engine for a model
+// that was never there (same bug as the main window's 'gemma4:latest').
+const QUICK_DEFAULT_MODEL = "";
+// Shown where the answer would go. It is not an answer: no Copy, no Send to
+// main (that would save it as a chat).
+const QUICK_NO_MODEL_NOTICE = "No model is installed yet. Choose one in Settings → Models in the main window.";
 
 // Window heights (px) for the three states. Driven by the overlay_resize
 // Rust command rather than JS-side LogicalSize plumbing.
@@ -95,6 +97,8 @@ function QuickQuery() {
     }
   };
   const [modelId, setModelId] = qS(readDefaultModel);
+  // True once the backend has answered with no chat model at all.
+  const [noModel, setNoModel] = qS(false);
   qE(() => {
     const sync = () => {
       const want = readDefaultModel();
@@ -108,6 +112,7 @@ function QuickQuery() {
           const names = (data?.models || [])
             .map((m) => m.name)
             .filter((n) => n && !/embed/i.test(n));
+          setNoModel(names.length === 0);
           setModelId(!names.length || names.includes(want) ? want : names[0]);
         })
         .catch(() => setModelId(want));
@@ -426,7 +431,7 @@ function QuickQuery() {
   // still appears in the main UI; follow-up messages in main won't have it
   // auto-re-attached (a "remembered system prompt" feature is V2).
   const sendToMain = async () => {
-    if (streaming || !response.trim()) return;
+    if (streaming || !response.trim() || response === QUICK_NO_MODEL_NOTICE) return;
 
     const r36 = () =>
       Math.floor(Math.random() * 36 ** 5)
@@ -629,8 +634,18 @@ function QuickQuery() {
   // instruction. The one exception is when the attached prompt IS the
   // instruction — sending its body twice, once as persona and once as the
   // task, would just be the same paragraph stuttered at the model.
+  // Nothing to answer with: say so where the answer would go, and ask
+  // nothing (the request could only fail with a missing-file error).
+  const noModelToAsk = () => {
+    if (!noModel && modelId) return false;
+    setSentMessage("");
+    setResponse(QUICK_NO_MODEL_NOTICE);
+    return true;
+  };
+
   const runAction = async (action) => {
     if (!selection || streaming) return;
+    if (noModelToAsk()) return;
     const persona =
       attached && action.id !== "attached" ? attached.body : null;
     const req = buildSelectionRequest(selection.text, action, persona);
@@ -675,10 +690,15 @@ function QuickQuery() {
 
     if (selection) {
       const typed = q.trim();
+      // Checked here too so a refused instruction stays in the box.
+      if (noModelToAsk()) return;
       setText("");
       await runAction({ id: "custom", label: typed, instruction: typed });
       return;
     }
+
+    // The question stays in the box when there is no model to ask.
+    if (noModelToAsk()) return;
 
     // Snapshot the question before clearing the input so we can show it
     // above the streaming response. Each submit replaces the previous
@@ -1300,7 +1320,7 @@ function QuickQuery() {
       {/* Action bar — only after streaming completes and we have something  */}
       {/* worth saving. Sticks to the bottom of the panel; doesn't scroll    */}
       {/* with the response body.                                            */}
-      {!picker && response && !streaming && (
+      {!picker && response && !streaming && response !== QUICK_NO_MODEL_NOTICE && (
         <div
           style={{
             display: "flex",

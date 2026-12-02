@@ -1261,7 +1261,7 @@ function SettingsModal({ tweaks, setTweak, onPromptsChanged, chatCount = 0, onCl
               <SectionLabel label="Every model" />
               {/* ModelManagerPanel lives in model-manager.jsx: the whole
                   catalog, a model from a link, and removal. */}
-              <ModelManagerPanel activeModel={defaultModel || "gemma4:latest"} />
+              <ModelManagerPanel activeModel={defaultModel} />
 
               <SectionLabel label="Attachments" />
               <div
@@ -1535,6 +1535,8 @@ function BackendSettings() {
       });
       setSaveState("saved");
       setTimeout(() => setSaveState(null), 2500);
+      // Another backend has other models: App re-checks its default.
+      window.dispatchEvent(new Event("ekorbia:models-changed"));
     } catch (e) {
       setSaveState(String(e));
     }

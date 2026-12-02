@@ -57,7 +57,11 @@ async function mountHome(page, opts = {}) {
         onPickHit: (h) => window.__HOME.hit.push(h.chatId),
         onOpenSpace: (id) => window.__HOME.open.push(id),
         onOpenChat: (c) => window.__HOME.chat.push([c.id, c.spaceId, c.tabType]),
-        onAsk: (t) => window.__HOME.ask.push(t),
+        onAsk: (t) => {
+          window.__HOME.ask.push(t);
+          // App answers false when it cannot ask (no model installed yet).
+          return opts.refuseAsk ? Promise.resolve(false) : undefined;
+        },
         askDisabled: !!opts.askDisabled,
         onCreateSpace: (name, color) => {
           window.__HOME.create.push([name, color]);
@@ -162,7 +166,17 @@ test("quick question: the send button asks too", async ({ page }) => {
   await mountHome(page);
   await page.locator("[data-home-ask-input]").fill("Summarise IFRS 16 in two lines");
   await page.locator("[data-home-ask-send]").click();
-  expect(await calls(page, "ask")).toEqual(["Summarise IFRS 16 in two lines"]);
+  // Deferred by a tick, like Enter (asking replaces Home).
+  await expect.poll(() => calls(page, "ask")).toEqual(["Summarise IFRS 16 in two lines"]);
+});
+
+test("quick question: a question the app cannot ask yet goes back in the box", async ({ page }) => {
+  await mountHome(page, { refuseAsk: true });
+  const input = page.locator("[data-home-ask-input]");
+  await input.fill("What is a break clause?");
+  await input.press("Enter");
+  await expect.poll(() => calls(page, "ask")).toEqual(["What is a break clause?"]);
+  await expect(input).toHaveValue("What is a break clause?");
 });
 
 test("quick question: nothing is asked while another reply is arriving", async ({ page }) => {

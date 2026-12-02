@@ -246,6 +246,10 @@ test("first run (the welcome, then the model choice) carries no monospace, upper
   });
   await expect(page.locator("[data-engine-gate-low-memory]")).toBeVisible();
   await plain(page, "[data-engine-gate]");
+  // And the list behind Choose another.
+  await page.locator("[data-engine-gate-other]").click();
+  await expect(page.locator("[data-engine-gate-choices]")).toBeVisible();
+  await plain(page, "[data-engine-gate]");
 });
 
 const USER = { id: "u1", role: "user", content: "What is the cap on the seller's liability?" };

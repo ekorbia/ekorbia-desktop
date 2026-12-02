@@ -778,11 +778,21 @@ test("recommendEngineModel: unknown RAM → catalog's recommended pick, flagged"
   }
 });
 
-test("recommendEngineModel: picks the LARGEST model whose floor fits RAM", () => {
-  assert.equal(recommendEngineModel(ENGINE_CATALOG, 8 * GiB).id, "gemma4-e4b"); // both 8-floor fit; larger wins
+test("recommendEngineModel: the flagged model when it fits, else the LARGEST that fits", () => {
+  // Below the flagged 12B's 16 GB floor: largest that fits (both 8-floor fit; larger wins).
+  assert.equal(recommendEngineModel(ENGINE_CATALOG, 8 * GiB).id, "gemma4-e4b");
+  assert.equal(recommendEngineModel(ENGINE_CATALOG, 12 * GiB).id, "gemma4-e4b");
+  // At or above it: the flagged 12B, even where the 26B fits too (Dec 2026:
+  // a 32 GB Mac was first offered the 15 GB 26B).
   assert.equal(recommendEngineModel(ENGINE_CATALOG, 16 * GiB).id, "gemma4-12b");
-  assert.equal(recommendEngineModel(ENGINE_CATALOG, 32 * GiB).id, "gemma4-26b-a4b");
-  assert.equal(recommendEngineModel(ENGINE_CATALOG, 64 * GiB).id, "gemma4-26b-a4b");
+  assert.equal(recommendEngineModel(ENGINE_CATALOG, 32 * GiB).id, "gemma4-12b");
+  assert.equal(recommendEngineModel(ENGINE_CATALOG, 64 * GiB).id, "gemma4-12b");
+});
+
+test("recommendEngineModel: no flagged model → the largest that fits", () => {
+  const cat = ENGINE_CATALOG.map((m) => ({ ...m, recommended: false }));
+  assert.equal(recommendEngineModel(cat, 32 * GiB).id, "gemma4-26b-a4b");
+  assert.equal(recommendEngineModel(cat, 16 * GiB).id, "gemma4-12b");
 });
 
 test("recommendEngineModel: below every floor → smallest with lowRam flag", () => {
@@ -1527,10 +1537,10 @@ test("recommendEngineModel: the real catalog's automatic pick stays on the Gemma
   assert.equal(pick(8), "gemma4-e4b");
   assert.equal(pick(16), "gemma4-12b");
   assert.equal(pick(24), "gemma4-12b");
-  // 32 GB and up: the fast 26B, not the larger opt-in 31B or Qwen3.8 27B.
-  assert.equal(pick(32), "gemma4-26b-a4b");
-  assert.equal(pick(64), "gemma4-26b-a4b");
-  assert.equal(pick(128), "gemma4-26b-a4b");
+  // 32 GB and up: still the flagged 12B, never the 26B or an opt-in model.
+  assert.equal(pick(32), "gemma4-12b");
+  assert.equal(pick(64), "gemma4-12b");
+  assert.equal(pick(128), "gemma4-12b");
   // Unknown RAM → the flagged recommendation.
   assert.equal(recommendEngineModel(REAL_CATALOG, 0).id, "gemma4-12b");
   // Below every floor → the smallest SUGGESTED model, not the smallest file.
@@ -1786,12 +1796,13 @@ test("modelTiers: the three largest suggestable models that fit, over the REAL c
   assert.deepEqual(tierIds(modelTiers(REAL_CATALOG, 4 * GIB)), [null, "gemma4-e2b", null]);
 });
 
-test("modelTiers: the largest tier is the model first run would install", () => {
-  for (const gb of [8, 16, 24, 32, 36, 48, 64, 128]) {
-    const t = modelTiers(REAL_CATALOG, gb * GIB);
-    const top = t.capable || t.balanced;
-    assert.equal(top.id, recommendEngineModel(REAL_CATALOG, gb * GIB).id, `${gb} GB`);
+test("modelTiers: the model first run would install is always one of the tiers", () => {
+  for (const gb of [4, 8, 16, 24, 32, 36, 48, 64, 128]) {
+    const ids = tierIds(modelTiers(REAL_CATALOG, gb * GIB));
+    assert.ok(ids.includes(recommendEngineModel(REAL_CATALOG, gb * GIB).id), `${gb} GB`);
   }
+  // On a 32 GB Mac it is the middle one, Balanced.
+  assert.equal(modelTiers(REAL_CATALOG, 32 * GIB).balanced.id, recommendEngineModel(REAL_CATALOG, 32 * GiB).id);
 });
 
 test("modelTiers: models outside the suggestable ladder are never a tier", () => {

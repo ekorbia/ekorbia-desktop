@@ -93,6 +93,8 @@ test("text typed while the send decides is never overwritten", async ({ page }) 
 
 test("overlay explains a too-long prompt in plain words", async ({ page }) => {
   await page.evaluate((err) => {
+    // A chat model is installed (with none, the panel asks nothing).
+    window.__INVOKE_RESPONSES.llm_list_models = () => ({ models: [{ name: "gemma4-12b" }] });
     window.__INVOKE_RESPONSES.llm_chat_stream = () => { throw err; };
     window.__TEST_MOUNT("QuickQuery", {});
   }, LLAMA_OVERFLOW);

@@ -504,9 +504,18 @@ function recommendGemmaModel(ramBytes) {
 // Returns { id, label, approx, vision, reason, lowRam, unknownRam } or null
 // when the catalog carries no chat models. "approx" is a human GB string from
 // totalBytes. Fit rule: a model qualifies when its catalog RAM floor
-// (minRamGb) is ≤ actual memory — the floors already bake in OS/app headroom,
-// so we pick the LARGEST qualifying model. Below every floor → smallest model
-// with a lowRam warning; unknown RAM → the catalog's `recommended` pick.
+// (minRamGb) is ≤ actual memory. The pick is the catalog's `recommended`
+// model whenever it fits; a Mac below its floor gets the LARGEST model that
+// does fit. Below every floor → smallest model with a lowRam warning;
+// unknown RAM → the catalog's `recommended` pick.
+//
+// Why not "largest that fits" everywhere (the rule until Dec 2026): the 26B's
+// floor is 32 GB, so a 32 GB Mac was first offered a 15 GB download that
+// takes half its memory, while the model manager led with the 12B. The
+// owner judged that too big for a first install; the larger models stay one
+// click away (Most capable in Settings → Models, Choose another at first
+// run). The first-run gate and the model manager both call this, so they
+// cannot disagree again.
 //
 // Only models the catalog lets us suggest take part (`suggest !== false`).
 // Opt-in entries — the big dense models, the non-Gemma families — are listed
@@ -564,7 +573,8 @@ function recommendEngineModel(catalog, ramBytes) {
       reason: `Your machine has about ${gbRounded} GB of memory — this is the smallest model and the safest fit. It may be tight; close other heavy apps.`,
     });
   }
-  return toCard(fits[fits.length - 1], {
+  const flagged = fits.find((m) => m.recommended);
+  return toCard(flagged || fits[fits.length - 1], {
     reason: `Sized for your ${gbRounded} GB of memory, with headroom for the rest of your apps.`,
   });
 }
@@ -575,9 +585,10 @@ function recommendEngineModel(catalog, ramBytes) {
 // Balanced, Most capable. The three are the top of the catalog's
 // suggestable ladder (the same `suggest !== false` chat models first run
 // chooses from) that fit this Mac's memory, by the same "minRamGb fits"
-// rule as recommendEngineModel — so the largest tier is always the model
-// first run would install. Catalog-driven on purpose: no second table of
-// ids to keep in step with catalog.json.
+// rule as recommendEngineModel — so the model first run would install is
+// always one of the tiers (the 12B is Balanced on a 32 GB Mac, Most capable
+// on a 16 GB one). Catalog-driven on purpose: no second table of ids to keep
+// in step with catalog.json.
 //
 //   3 or more fit → fast, balanced, capable = the three largest
 //   2 fit         → fast, capable

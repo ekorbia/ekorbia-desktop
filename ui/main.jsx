@@ -166,7 +166,11 @@ function usePersistedState(key, defaultValue) {
 // value is human-readable in devtools and matches the overlay's storage
 // format (overlay.jsx uses `ekorbia.overlay.model` the same way).
 const COMPOSER_MODEL_LS_KEY = 'ekorbia.main.model';
-const COMPOSER_FALLBACK_MODEL = 'gemma4:latest';
+// No default until a chat model is installed. This was 'gemma4:latest' (an
+// Ollama-era name) until Dec 2026: on a new Mac whose model came from
+// anywhere but the first-run screen, the app then asked the engine for
+// `gemma4:latest.gguf`. App's `syncDefaultModel` fills it in.
+const COMPOSER_FALLBACK_MODEL = '';
 
 function readPersistedComposerModel() {
   try {
@@ -407,6 +411,10 @@ function App() {
   // appear. `attachment_list` is called lazily when a chat opens (see
   // openChatInTab) so old chats reload their attachments correctly.
   const [chatAttachments, setChatAttachments] = useS({});
+  // For callbacks that run long after the render that made them (a toast's
+  // button), which must see the attachments as they are then.
+  const chatAttachmentsRef = useR(chatAttachments);
+  chatAttachmentsRef.current = chatAttachments;
   const attachments = chatAttachments[activeTab] || [];
   // In-memory caches of model → capability bits. Populated by
   // llm_capabilities; checked before encoding images as base64 (the Rust
@@ -469,13 +477,86 @@ function App() {
     }
   };
 
+  // A large file or a folder was attached and the model that searches
+  // documents is not installed. On the bundled engine: offer to download it
+  // (its size comes from the catalog) and, once it lands, index this chat's
+  // documents that failed for want of it; with the offline lock on, say the
+  // lock is why instead. Ollama users are told the `ollama pull` to run.
+  // Never downloads on its own: a download nobody asked for is the wrong
+  // default for this app. (Until Dec 2026 everyone was told `ollama pull`.)
+  const warnSearchModelMissing = (name, chatId, what) => {
+    if (!name) return;
+    if (backendKind === 'engine') {
+      const entry = (modelCatalog || []).find((m) => m && m.id === name && m.purpose === 'embed');
+      if (!entry) {
+        window.ekToast?.({
+          kind: 'warn',
+          title: 'The search model is not installed',
+          body: `Large files and folders can't be searched until "${name}" is installed. Settings → Advanced lists your models.`,
+        });
+        return;
+      }
+      const size = `${Math.round((entry.totalBytes || 0) / 1e6)} MB`;
+      if (offlineLocked) {
+        window.ekToast?.({
+          kind: 'warn',
+          title: 'Large files and folders need the search model',
+          body: `It is a ${size} download, and the offline lock is on. Turn the lock off in Settings → Privacy to download it.`,
+          action: { label: 'Open Privacy', onClick: () => openSettings('privacy') },
+        });
+        return;
+      }
+      window.ekToast?.({
+        kind: 'warn',
+        title: 'Large files and folders need the search model',
+        body: `It is a ${size} download. Until it is installed, this chat can't search them.`,
+        action: { label: 'Download', onClick: () => downloadSearchModel(name, chatId) },
+      });
+      return;
+    }
+    if (backendKind === 'ollama') {
+      window.ekToast?.({
+        kind: 'warn',
+        title: `Embedding model "${name}" not installed`,
+        body: `${what === 'folder' ? 'Folder' : 'Large files'} won't be searchable until you run:\n    ollama pull ${name}\n\nThen click the chip's ↻ to retry.`,
+      });
+      return;
+    }
+    window.ekToast?.({
+      kind: 'warn',
+      title: `Embedding model "${name}" not found`,
+      body: `Large files and folders can't be searched until your server offers "${name}". Settings → Advanced can name another.`,
+    });
+  };
+
+  // The toast's Download: fetch the search model, then index again this
+  // chat's documents that failed without it (the chip's ↻, done for them).
+  const downloadSearchModel = async (name, chatId) => {
+    window.ekToast?.({ kind: 'info', title: 'Downloading the search model…' });
+    const res = await ekPullModel(name, { engine: true, silent: true });
+    if (!res || !res.ok) {
+      window.ekToast?.({
+        kind: 'error',
+        title: "The search model didn't download",
+        body: (res && res.error) || 'Check your connection and try again.',
+      });
+      return;
+    }
+    const failed = (chatAttachmentsRef.current[chatId] || []).filter((a) => a.status === 'error');
+    for (const a of failed) await onReindexAttachment(a.id);
+    window.ekToast?.({
+      kind: 'success',
+      title: 'The search model is installed',
+      body: failed.length ? 'Indexing this chat\'s documents again.' : 'Large files and folders can be searched now.',
+    });
+  };
+
   // File picker → Rust persist → refresh in-memory cache. Rejection of
   // unsupported types happens in Rust; surface as a console error rather
   // than a noisy dialog (the picker filter already steers users to
-  // supported types). Before persisting, we probe whether the embedding
-  // model is installed — if not, the user sees a friendly hint with the
-  // exact `ollama pull` command they need to run. We still PROCEED with the
-  // attach so they can see the chip status and retry later.
+  // supported types). After persisting, if a file needs indexing we check
+  // that the search model is installed (warnSearchModelMissing). We still
+  // PROCEED with the attach so they can see the chip status and retry later.
   const onAttachFile = async () => {
     const dialogApi = getDialogApi();
     if (!dialogApi) return;
@@ -504,13 +585,7 @@ function App() {
       if (needsIndex) {
         try {
           const check = await invoke('llm_embed_model_check');
-          if (check && !check.installed) {
-            window.ekToast?.({
-              kind: 'warn',
-              title: `Embedding model "${check.model}" not installed`,
-              body: `Large files won't be searchable until you run:\n    ollama pull ${check.model}\n\nThen click the chip's ↻ to retry.`,
-            });
-          }
+          if (check && !check.installed) warnSearchModelMissing(check.model, activeTab, 'files');
         } catch (e) {
           // Silent — Ollama down, etc. The chip will eventually show 'error'.
         }
@@ -550,13 +625,7 @@ function App() {
       // the model — there's no small-file fast path here.
       try {
         const check = await invoke('llm_embed_model_check');
-        if (check && !check.installed) {
-          window.ekToast?.({
-            kind: 'warn',
-            title: `Embedding model "${check.model}" not installed`,
-            body: `Folder won't be searchable until you run:\n    ollama pull ${check.model}\n\nThen click the chip's ↻ to retry.`,
-          });
-        }
+        if (check && !check.installed) warnSearchModelMissing(check.model, activeTab, 'folder');
       } catch {}
     } catch (e) {
       console.error('attachment_add_folder failed:', e);
@@ -873,6 +942,8 @@ function App() {
   // launches. General and every workspace without a model of its own use
   // it.
   const [appDefaultModel, setAppDefaultModelState] = useS(readPersistedComposerModel);
+  const appDefaultModelRef = useR(appDefaultModel);
+  appDefaultModelRef.current = appDefaultModel;
   const setAppDefaultModel = (id) => {
     if (!id) return;
     persistComposerModel(id);
@@ -1299,38 +1370,78 @@ function App() {
   // Composer mount below: it calls persistComposerModel(id) to update
   // both the state and the localStorage key together.
 
-  // One-shot validation: at startup, ask Ollama what's actually pulled and
-  // — if our persisted/default choice isn't installed — fall back to the
-  // first available model. This is what stops a fresh install (or a new
-  // machine) from sitting on `gemma4:26b` when the user has llama3 only.
-  // Failures are silent: if Ollama is down, the status line surfaces it and
-  // the user can fix the model later via the picker.
+  // The app default must be an installed chat model. Checked at launch,
+  // whenever the window comes forward, and whenever a download ends or a
+  // model is deleted (`ekorbia:models-changed`, sent by model-manager.jsx);
+  // the quick-question panel makes the same check each time it opens. If the
+  // default is missing (none chosen yet, or its model deleted), the installed
+  // chat model the catalog recommends takes over, else the first one, and is
+  // saved as the default. Never the search model: it cannot chat.
+  //
+  // Dec 2026: this ran only at launch, and the default started as the
+  // placeholder 'gemma4:latest'. On a new Mac nothing is installed at launch,
+  // so a model downloaded anywhere but the first-run screen left the main
+  // window asking the engine for a file that did not exist.
+  //
+  // `installedChatModels` (null = not known, e.g. Ollama not running) also
+  // lets a question say "No model is installed yet" instead of failing.
+  const [installedChatModels, setInstalledChatModels] = useS(null);
+  const syncDefaultModel = async () => {
+    let names;
+    try {
+      const data = await invoke('llm_list_models');
+      names = ((data && data.models) || []).map((m) => m && m.name).filter(Boolean);
+    } catch {
+      return; // backend not answering: leave everything as it is
+    }
+    let catalog = [];
+    try { catalog = (await invoke('engine_catalog'))?.models || []; } catch {}
+    const embedIds = new Set(catalog.filter((m) => m && m.purpose === 'embed').map((m) => m.id));
+    const chatNames = names.filter((n) => !embedIds.has(n) && !/embed/i.test(n));
+    setInstalledChatModels(chatNames);
+    if (!chatNames.length) return;
+    const current = appDefaultModelRef.current;
+    if (current && chatNames.includes(current)) return;
+    const flagged = catalog.find((m) => m && m.recommended && chatNames.includes(m.id));
+    const next = flagged ? flagged.id : chatNames[0];
+    setAppDefaultModel(next);
+    // The first chat's composer shows the model too; other chats' `model`
+    // is a fact about that conversation, not a preference.
+    setTabs((ts) => ts.map((t) => (
+      t.id === welcomeId && !chatNames.includes(t.model) ? { ...t, model: next } : t
+    )));
+  };
+  const syncDefaultModelRef = useR(syncDefaultModel);
+  syncDefaultModelRef.current = syncDefaultModel;
+  // Nothing to answer with yet (a new Mac whose first-run screen was
+  // skipped, or every model deleted): a question says so and points at
+  // Settings → Models instead of sending a request that can only fail.
+  const noChatModelYet = () => Array.isArray(installedChatModels) && installedChatModels.length === 0;
+  const tellNoChatModelYet = () => {
+    if (backendKind === 'engine') {
+      window.ekToast?.({
+        kind: 'warn',
+        title: 'No model is installed yet',
+        body: 'Choose one in Settings → Models. It downloads once.',
+        action: { label: 'Choose a model', onClick: () => openSettings('models') },
+      });
+    } else {
+      window.ekToast?.({
+        kind: 'warn',
+        title: 'No model is installed yet',
+        body: `${backendKind === 'ollama' ? 'Ollama' : 'Your server'} has no chat model to answer with.`,
+      });
+    }
+  };
   useE(() => {
-    // Routed through the Rust `llm_list_models` command rather than direct
-    // fetch — see ollama.rs comment block for the WebView2 PNA story.
-    // 3s timeout is now applied Rust-side; failures throw an IPC error
-    // which we swallow (the status line shows the real "not running" state).
-    invoke('llm_list_models')
-      .then((data) => {
-        const pulled = (data.models || []).map((m) => m.name);
-        if (pulled.length === 0) return;
-        // Use the setState callback form so this works regardless of when
-        // the effect resolves relative to other state updates at mount.
-        // Not persisted: the stored preference stays what the user chose,
-        // in case the model comes back.
-        setAppDefaultModelState((curr) => (pulled.includes(curr) ? curr : pulled[0]));
-        // Sync the welcome tab so its composer-displayed model matches.
-        // We deliberately don't touch other tabs — their `model` is a
-        // historical fact about the conversation, not a preference.
-        setTabs((ts) =>
-          ts.map((t) =>
-            t.id === welcomeId && !pulled.includes(t.model)
-              ? { ...t, model: pulled[0] }
-              : t,
-          ),
-        );
-      })
-      .catch(() => {});
+    const run = () => syncDefaultModelRef.current();
+    run();
+    window.addEventListener('focus', run);
+    window.addEventListener('ekorbia:models-changed', run);
+    return () => {
+      window.removeEventListener('focus', run);
+      window.removeEventListener('ekorbia:models-changed', run);
+    };
   }, []);
 
   const streamingRef = useR(false);
@@ -1360,6 +1471,12 @@ function App() {
     // race. When undefined, we fall back to the live chat.messages (the
     // normal user-typed-then-clicked-Send path).
     const baseMessages = options.baseMessages ?? chat.messages;
+
+    // Resolving false puts the text back in the message box.
+    if (noChatModelYet()) {
+      tellNoChatModelYet();
+      return false;
+    }
 
     // Prepare attached-file payload first so we know if there's a system
     // block to merge with the attached-prompts content and whether to pass
@@ -3574,6 +3691,11 @@ function App() {
   const askInGeneral = async (text) => {
     const q = String(text || '').trim();
     if (!q || streamingRef.current) return;
+    // Before anything changes; false puts the question back in Home's box.
+    if (noChatModelYet()) {
+      tellNoChatModelYet();
+      return false;
+    }
     setQuery('');
     await selectSpace(null, { force: true });
     const id = await newTab({ spaceId: null });

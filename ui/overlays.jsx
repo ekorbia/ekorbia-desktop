@@ -899,6 +899,16 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
   const [phase, setPhase] = useState("checking");
   const [errorMsg, setErrorMsg] = useState("");
   const [rec, setRec] = useState(null); // recommendEngineModel() result
+  // "Choose another": the three models that fit this Mac (modelTiers, the
+  // names Settings → Models uses), picked here so the search-model download
+  // and making it the default happen the same way as for the suggestion.
+  // It used to close this screen and open the model manager, which did
+  // neither (Dec 2026: the app then asked for a model that was not there).
+  const [catalog, setCatalog] = useState([]);
+  const [ramBytes, setRamBytes] = useState(0);
+  const [choosing, setChoosing] = useState(false);
+  const [choiceId, setChoiceId] = useState(null);
+  const [pulling, setPulling] = useState(null); // { id, label } being downloaded
   const [alsoEmbed, setAlsoEmbed] = useState(true); // also pull nomic-embed-text
   const [pullStep, setPullStep] = useState(null); // 'chat' | 'embed'
   const [, forcePullTick] = useState(0);
@@ -950,7 +960,11 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
       const p = await invoke("system_profile");
       bytes = p?.totalRamBytes ?? null;
     } catch { /* unknown RAM → recommendEngineModel handles null */ }
-    setRec(recommendEngineModel(catalog, bytes));
+    const suggestion = recommendEngineModel(catalog, bytes);
+    setRec(suggestion);
+    setCatalog(catalog || []);
+    setRamBytes(bytes || 0);
+    setChoiceId(suggestion ? suggestion.id : null);
     return { phase: "recommend" };
   };
 
@@ -958,6 +972,7 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
     if (!open) return;
     setPhase("checking");
     setErrorMsg("");
+    setChoosing(false);
     inspect().then((r) => {
       if (r.phase === "ready") { onReady?.(); return; }
       if (r.phase === "ready-switch") { onModelInstalled?.(r.switchTo); return; }
@@ -990,18 +1005,36 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
     } catch { return false; }
   };
 
-  // Download the recommended chat model, then (optionally) the embedding
-  // model, then hand the installed model to the parent.
+  // The three that fit, in the order Settings → Models shows them.
+  const tiers = modelTiers(catalog, ramBytes);
+  const choices = MODEL_TIER_ORDER.filter((t) => tiers[t]).map((t) => ({
+    tier: t,
+    id: tiers[t].id,
+    name: MODEL_TIER_INFO[t].name,
+    label: tiers[t].label || tiers[t].id,
+    size: `${((tiers[t].totalBytes || 0) / 1e9).toFixed(1)} GB`,
+    blurb: MODEL_TIER_INFO[t].blurb,
+  }));
+  const chosen = choosing ? choices.find((c) => c.id === choiceId) || null : null;
+
+  // Download the suggested (or chosen) chat model, then (optionally) the
+  // embedding model, then hand the installed model to the parent.
   const downloadAndSetup = async () => {
-    if (!rec) return;
+    const target = chosen
+      ? { id: chosen.id, label: chosen.label }
+      : rec
+        ? { id: rec.id, label: rec.label }
+        : null;
+    if (!target) return;
     setErrorMsg("");
+    setPulling(target);
     setPhase("pulling");
     setPullStep("chat");
-    const res = await ekPullModel(rec.id, { engine: true, silent: true });
-    if (!(await isInstalled(rec.id))) {
+    const res = await ekPullModel(target.id, { engine: true, silent: true });
+    if (!(await isInstalled(target.id))) {
       const detail = res && res.error ? ` (${res.error})` : "";
       setErrorMsg(
-        `Couldn't download ${rec.label}${detail}. Check your connection and try again, or choose a different model.`,
+        `Couldn't download ${target.label}${detail}. Check your connection and try again, or choose a different model.`,
       );
       setPhase("recommend");
       return;
@@ -1012,7 +1045,13 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
       // chat — folder search just won't work until it's installed later.
       await ekPullModel("nomic-embed-text", { engine: true, silent: true });
     }
-    onModelInstalled?.(rec.id);
+    onModelInstalled?.(target.id);
+  };
+
+  // Settings → Advanced has the rest of the catalog and models from a link.
+  const openAdvanced = () => {
+    onDismiss?.();
+    window.postMessage({ type: "__activate_edit_mode", tab: "advanced" }, "*");
   };
 
   if (!open || phase === "checking") return null;
@@ -1069,40 +1108,107 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
                 {errorMsg}
               </div>
             )}
-            <div style={ekHint()}>
-              Ekorbia answers with a model that runs on this Mac. This one fits your Mac's memory. It downloads
-              once.
-            </div>
-            {/* The model on offer. */}
-            <div
-              data-engine-gate-model
-              style={{
-                background: T.isLight ? T.bg0 : T.bg2,
-                border: `1px solid ${T.fg}`,
-                boxShadow: `0 0 0 1px ${T.fg}`,
-                borderRadius: 10,
-                padding: "12px 14px",
-                display: "flex",
-                flexDirection: "column",
-                gap: 3,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                <span style={{ fontFamily: T.sans, fontSize: 14, fontWeight: 600, color: T.fg, flex: 1 }}>
-                  {rec.label}
-                </span>
-                <span style={ekHint()}>{rec.approx}</span>
-              </div>
-              <div style={ekHint()}>
-                {rec.reason}
-                {rec.vision ? " Reads images." : ""}
-              </div>
-              {rec.lowRam && (
-                <div data-engine-gate-low-memory style={ekHint({ color: T.amber, marginTop: 2 })}>
-                  Limited memory: replies may be slow. A smaller model may feel better.
+            {choosing ? (
+              <>
+                <div style={ekHint()}>
+                  These fit your Mac's memory. The one you choose downloads once and answers from then on.
                 </div>
-              )}
-            </div>
+                <div
+                  data-engine-gate-choices
+                  role="radiogroup"
+                  aria-label="Models"
+                  style={{ display: "flex", flexDirection: "column", gap: 8 }}
+                >
+                  {choices.map((c) => {
+                    const on = c.id === choiceId;
+                    return (
+                      <button
+                        key={c.tier}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        data-engine-gate-choice={c.tier}
+                        data-model-id={c.id}
+                        data-selected={on ? "true" : undefined}
+                        onClick={() => setChoiceId(c.id)}
+                        style={{
+                          textAlign: "left",
+                          cursor: "pointer",
+                          background: T.isLight ? T.bg0 : T.bg2,
+                          border: `1px solid ${on ? T.fg : T.border}`,
+                          boxShadow: on ? `0 0 0 1px ${T.fg}` : "none",
+                          borderRadius: 10,
+                          padding: "10px 14px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 2,
+                          fontFamily: T.sans,
+                        }}
+                      >
+                        <span style={{ display: "flex", alignItems: "baseline", gap: 8, width: "100%" }}>
+                          <span style={{ fontSize: 14, fontWeight: 600, color: T.fg }}>{c.name}</span>
+                          <span style={ekHint({ flex: 1 })}>{c.label}</span>
+                          <span style={ekHint()}>{c.size}</span>
+                        </span>
+                        <span style={ekHint()}>{c.blurb}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div style={ekHint()}>
+                  Other models, and models from a link, are in{" "}
+                  <button
+                    type="button"
+                    data-engine-gate-advanced
+                    onClick={openAdvanced}
+                    style={{
+                      border: "none", background: "transparent", padding: 0, cursor: "pointer",
+                      color: T.amber, fontFamily: T.sans, fontSize: "inherit",
+                    }}
+                  >
+                    Settings → Advanced
+                  </button>
+                  .
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={ekHint()}>
+                  Ekorbia answers with a model that runs on this Mac. This one fits your Mac's memory. It downloads
+                  once.
+                </div>
+                {/* The model on offer. */}
+                <div
+                  data-engine-gate-model
+                  style={{
+                    background: T.isLight ? T.bg0 : T.bg2,
+                    border: `1px solid ${T.fg}`,
+                    boxShadow: `0 0 0 1px ${T.fg}`,
+                    borderRadius: 10,
+                    padding: "12px 14px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 3,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                    <span style={{ fontFamily: T.sans, fontSize: 14, fontWeight: 600, color: T.fg, flex: 1 }}>
+                      {rec.label}
+                    </span>
+                    <span style={ekHint()}>{rec.approx}</span>
+                  </div>
+                  <div style={ekHint()}>
+                    {rec.reason}
+                    {rec.vision ? " Reads images." : ""}
+                  </div>
+                  {rec.lowRam && (
+                    <div data-engine-gate-low-memory style={ekHint({ color: T.amber, marginTop: 2 })}>
+                      Limited memory: replies may be slow. A smaller model may feel better.
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
             {/* The small model that searches documents. */}
             <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
               <input
@@ -1114,7 +1220,7 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
               />
               <span style={ekHint()}>
                 <span style={{ color: T.fg }}>Also download the model that searches your documents</span> (274 MB).
-                Attached folders need it.
+                Large files and folders need it.
               </span>
             </label>
           </>
@@ -1129,8 +1235,8 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
                 : "Your model is on its way."}
             </div>
             {(() => {
-              const target = pullStep === "embed" ? "nomic-embed-text" : (rec ? rec.id : null);
-              const label = pullStep === "embed" ? "Search model" : (rec ? rec.label : "…");
+              const target = pullStep === "embed" ? "nomic-embed-text" : (pulling ? pulling.id : null);
+              const label = pullStep === "embed" ? "Search model" : (pulling ? pulling.label : "…");
               const prog = target ? ekGetPull(target) : null;
               const pct = prog && prog.pct !== null ? prog.pct : null;
               return (
@@ -1197,13 +1303,15 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
           )}
           {phase === "recommend" && (
             <>
-              <button
-                data-engine-gate-other
-                onClick={() => { onDismiss?.(); window.ekOpenModelManager?.(); }}
-                style={ekBtn("secondary")}
-              >
-                Choose another
-              </button>
+              {!choosing && (
+                <button
+                  data-engine-gate-other
+                  onClick={() => setChoosing(true)}
+                  style={ekBtn("secondary")}
+                >
+                  Choose another
+                </button>
+              )}
               <button data-engine-gate-download onClick={downloadAndSetup} style={ekBtn("primary")}>
                 Download
               </button>
@@ -1212,7 +1320,7 @@ function EngineGate({ open, modelId, onReady, onDismiss, onModelInstalled }) {
           {phase === "pulling" && (
             <button
               onClick={() => {
-                if (rec) ekCancelPull(rec.id);
+                if (pulling) ekCancelPull(pulling.id);
                 ekCancelPull("nomic-embed-text");
                 setPhase("recommend");
               }}
