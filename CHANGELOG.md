@@ -91,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   32 GB Mac used to be offered the 15 GB 26B. **Choose another** now lists
   Fast, Balanced and Most capable on the same screen, so the one you pick
   also brings the search model and becomes the default.
+- **A new app icon**: an E in Ekorbia's amber-to-violet colours on a
+  charcoal tile.
 
 ### Removed
 
