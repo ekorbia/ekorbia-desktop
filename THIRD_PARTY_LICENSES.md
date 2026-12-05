@@ -661,7 +661,7 @@ collected in [`ui/vendor/THIRD_PARTY_LICENSES.md`](ui/vendor/THIRD_PARTY_LICENSE
 - [`dlopen2_derive` 0.4.3](https://github.com/OpenByteDev/dlopen2)
 - [`dom_query` 0.27.0](https://github.com/niklak/dom_query)
 - [`dpi` 0.1.2](https://github.com/rust-windowing/winit)
-- [`ekorbia` 0.8.0](https://github.com/ekorbia/ekorbia-desktop)
+- [`ekorbia` 0.9.0](https://github.com/ekorbia/ekorbia-desktop)
 - [`embed-resource` 3.0.9](https://github.com/nabijaczleweli/rust-embed-resource)
 - [`endi` 1.1.1](https://github.com/zeenix/endi)
 - [`fs_extra` 1.3.0](https://github.com/webdesus/fs_extra)

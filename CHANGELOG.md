@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
+
 ### Added
 
 - **Settings → Privacy.** A record of every connection Ekorbia has made to
@@ -681,6 +683,7 @@ First public release. Local-first AI desktop built on Tauri 2 + Ollama.
   Ekorbia-tinted), built via `./scripts/build-docs.sh` and uploaded
   manually to ekorbia.com.
 
+[0.9.0]: https://github.com/ekorbia/ekorbia-desktop/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/ekorbia/ekorbia-desktop/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/ekorbia/ekorbia-desktop/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/ekorbia/ekorbia-desktop/compare/v0.6.0...v0.7.0
