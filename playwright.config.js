@@ -57,20 +57,22 @@ module.exports = defineConfig({
     viewport: { width: 1280, height: 800 },
   },
   webServer: {
-    // python3 -m http.server roots wherever it's launched. We launch from
-    // the repo root so /ui/* and /tests/e2e/* both resolve.
+    // tests/e2e/serve.py serves the repo root so /ui/* and /tests/e2e/* both
+    // resolve. It is `python3 -m http.server` with a deeper listen queue:
+    // the stock queue of 5 dropped script requests when several workers
+    // loaded the real app at once (see the file).
     //
-    // IPv4 pin (--bind 127.0.0.1 + a 127.0.0.1 readiness URL): http.server
+    // IPv4 pin (it binds 127.0.0.1 + a 127.0.0.1 readiness URL): the server
     // listens on IPv4 only. Newer GitHub macOS runner images resolve
     // `localhost` to ::1 (IPv6) first, so a localhost/port readiness probe
     // connects to nothing and the job dies with "Timed out waiting … from
     // config.webServer" even though the server is up. Probing an explicit
     // 127.0.0.1 URL (matched by baseURL above) sidesteps the mismatch.
-    command: "python3 -m http.server 18765 --bind 127.0.0.1",
+    command: "python3 tests/e2e/serve.py 18765",
     cwd: __dirname,
     url: "http://127.0.0.1:18765/tests/e2e/fixtures/playwright.html",
-    // Reuse a running server when iterating locally (`python3 -m
-    // http.server 18765 &` in another shell), spin up fresh in CI.
+    // Reuse a running server when iterating locally (`python3
+    // tests/e2e/serve.py &` in another shell), spin up fresh in CI.
     reuseExistingServer: !process.env.CI,
     stdout: "ignore",
     stderr: "pipe",
